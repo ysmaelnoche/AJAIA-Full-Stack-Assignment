@@ -11,9 +11,10 @@ interface EditorProps {
   importHtml?: string;
   onUpdate: (content: Record<string, unknown>) => void;
   readOnly?: boolean;
+  onLoad?: (editor: any) => void;
 }
 
-export default function Editor({ content, importHtml, onUpdate, readOnly = false }: EditorProps) {
+export default function Editor({ content, importHtml, onUpdate, readOnly = false, onLoad }: EditorProps) {
   const hasInitialized = useRef(false);
 
   const handleUpdate = useCallback(
@@ -41,6 +42,13 @@ export default function Editor({ content, importHtml, onUpdate, readOnly = false
       },
     },
   });
+
+  // Call onLoad when editor is ready
+  useEffect(() => {
+    if (editor && onLoad) {
+      onLoad(editor);
+    }
+  }, [editor, onLoad]);
 
   // Handle initial content loading (when content arrives from API after editor init)
   useEffect(() => {

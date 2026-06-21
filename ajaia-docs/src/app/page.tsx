@@ -91,9 +91,13 @@ export default function Dashboard() {
   };
 
   const handleDeleteDocument = async (id: string) => {
+    if (!currentUser) return;
     try {
-      await fetch(`/api/documents/${id}`, { method: 'DELETE' });
-      if (currentUser) fetchDocuments(currentUser.id);
+      await fetch(`/api/documents/${id}`, {
+        method: 'DELETE',
+        headers: { 'x-user-id': currentUser.id },
+      });
+      fetchDocuments(currentUser.id);
     } catch {
       setError('Failed to delete document');
     }

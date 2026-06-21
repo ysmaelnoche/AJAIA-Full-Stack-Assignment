@@ -2,10 +2,11 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, Share2, Save, Check, Loader2 } from 'lucide-react';
+import { ArrowLeft, Share2, Save, Check, Loader2, Download, FileText, FileCode, Printer } from 'lucide-react';
 import Editor from '@/components/Editor';
 import ShareDialog from '@/components/ShareDialog';
 import type { Document, User } from '@/lib/types';
+import { jsonToMarkdown } from '@/lib/export';
 
 export default function DocumentEditor() {
   const params = useParams();
@@ -20,8 +21,12 @@ export default function DocumentEditor() {
   const [isEditing, setIsEditing] = useState(false);
   const [titleValue, setTitleValue] = useState('');
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [editorInstance, setEditorInstance] = useState<any>(null);
+  const [showExport, setShowExport] = useState(false);
+  const [sharePermission, setSharePermission] = useState<'view' | 'edit' | null>(null);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exportRef = useRef<HTMLDivElement>(null);
   const pendingContentRef = useRef<Record<string, unknown> | null>(null);
 
   // Get current user from localStorage
@@ -39,10 +44,40 @@ export default function DocumentEditor() {
     }
   }, []);
 
+  // Close export dropdown when clicking outside
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (exportRef.current && !exportRef.current.contains(event.target as Node)) {
+        setShowExport(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
   // Fetch document
   useEffect(() => {
     fetchDocument();
   }, [docId]);
+
+  // Fetch share permission if not owner
+  useEffect(() => {
+    if (doc && currentUser) {
+      if (doc.owner_id === currentUser.id) {
+        setSharePermission('edit');
+      } else {
+        fetch(`/api/shares?documentId=${docId}`)
+          .then((r) => r.json())
+          .then((json) => {
+            if (json.data) {
+              const myShare = json.data.find((s: any) => s.user_id === currentUser.id);
+              setSharePermission(myShare ? myShare.permission : null);
+            }
+          })
+          .catch(() => setSharePermission(null));
+      }
+    }
+  }, [doc, currentUser, docId]);
 
   const fetchDocument = async () => {
     setLoading(true);
@@ -66,10 +101,8 @@ export default function DocumentEditor() {
   const canEdit = useCallback(() => {
     if (!doc || !currentUser) return false;
     if (doc.owner_id === currentUser.id) return true;
-    // Check if shared with edit permission (we'd need to check shares)
-    // For now, allow edit if user has access (they can see the doc)
-    return true; // Simplified — in production, check share permissions
-  }, [doc, currentUser]);
+    return sharePermission === 'edit';
+  }, [doc, currentUser, sharePermission]);
 
   // Auto-save with debounce
   const saveContent = useCallback(
@@ -78,7 +111,10 @@ export default function DocumentEditor() {
       try {
         const res = await fetch(`/api/documents/${docId}`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-user-id': currentUser?.id || '',
+          },
           body: JSON.stringify({ content }),
         });
         if (res.ok) {
@@ -90,7 +126,7 @@ export default function DocumentEditor() {
         setSaveStatus('error');
       }
     },
-    [docId]
+    [docId, currentUser]
   );
 
   const handleContentUpdate = useCallback(
@@ -123,7 +159,10 @@ export default function DocumentEditor() {
     try {
       const res = await fetch(`/api/documents/${docId}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': currentUser?.id || '',
+        },
         body: JSON.stringify({ title: trimmed }),
       });
       const json = await res.json();
@@ -142,6 +181,92 @@ export default function DocumentEditor() {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       saveContent(pendingContentRef.current);
     }
+  };
+
+  const handleExportText = () => {
+    if (!editorInstance || !doc) return;
+    const text = editorInstance.getText();
+    downloadFile(text, `${doc.title}.txt`, 'text/plain;charset=utf-8');
+    setShowExport(false);
+  };
+
+  const handleExportMarkdown = () => {
+    if (!editorInstance || !doc) return;
+    const markdown = jsonToMarkdown(editorInstance.getJSON());
+    downloadFile(markdown, `${doc.title}.md`, 'text/markdown;charset=utf-8');
+    setShowExport(false);
+  };
+
+  const handleExportHtml = (isWord: boolean = false) => {
+    if (!editorInstance || !doc) return;
+    const bodyHtml = editorInstance.getHTML();
+    const fullHtml = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>${doc.title}</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.6;
+      color: #0f172a;
+      max-width: 800px;
+      margin: 40px auto;
+      padding: 0 20px;
+    }
+    h1 { font-size: 2.25rem; font-weight: 700; margin-top: 0; margin-bottom: 0.5em; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.5em; }
+    h2 { font-size: 1.5rem; font-weight: 600; margin-top: 1.5em; margin-bottom: 0.5em; }
+    h3 { font-size: 1.25rem; font-weight: 600; margin-top: 1.25em; margin-bottom: 0.5em; }
+    p { margin-top: 0; margin-bottom: 1em; }
+    ul { list-style-type: disc; margin-left: 20px; margin-bottom: 1em; }
+    ol { list-style-type: decimal; margin-left: 20px; margin-bottom: 1em; }
+    li { margin-bottom: 0.25em; }
+    strong { font-weight: bold; }
+    em { font-style: italic; }
+    u { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  ${bodyHtml}
+</body>
+</html>`;
+
+    downloadFile(
+      fullHtml,
+      `${doc.title}${isWord ? '.doc' : '.html'}`,
+      isWord ? 'application/msword;charset=utf-8' : 'text/html;charset=utf-8'
+    );
+    setShowExport(false);
+  };
+
+  const handleExportPdf = async () => {
+    setShowExport(false);
+    const element = document.querySelector('.editor-content');
+    if (!element || !doc) return;
+
+    try {
+      const html2pdf = (await import('html2pdf.js')).default;
+      const opt = {
+        margin:       0.5,
+        filename:     `${doc.title}.pdf`,
+        image:        { type: 'jpeg' as const, quality: 0.98 },
+        html2canvas:  { scale: 2, useCORS: true },
+        jsPDF:        { unit: 'in', format: 'letter', orientation: 'portrait' }
+      };
+      html2pdf().set(opt as any).from(element as HTMLElement).save();
+    } catch (err) {
+      console.error('Failed to export PDF:', err);
+    }
+  };
+
+  const downloadFile = (content: string, filename: string, contentType: string) => {
+    const blob = new Blob([content], { type: contentType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   // Determine import HTML if applicable
@@ -208,9 +333,9 @@ export default function DocumentEditor() {
             <h1
               className="doc-title"
               onClick={() => {
-                if (isOwner) setIsEditing(true);
+                if (canEdit()) setIsEditing(true);
               }}
-              title={isOwner ? 'Click to rename' : ''}
+              title={canEdit() ? 'Click to rename' : ''}
             >
               {doc.title}
             </h1>
@@ -219,16 +344,51 @@ export default function DocumentEditor() {
 
         <div className="header-right">
           {/* Save status indicator */}
-          <span className={`save-status ${saveStatus}`}>
-            {saveStatus === 'saving' && <><Loader2 size={14} className="spin" /> Saving...</>}
-            {saveStatus === 'saved' && <><Check size={14} /> Saved</>}
-            {saveStatus === 'unsaved' && 'Unsaved changes'}
-            {saveStatus === 'error' && 'Save failed'}
-          </span>
+          {canEdit() && (
+            <span className={`save-status ${saveStatus}`}>
+              {saveStatus === 'saving' && <><Loader2 size={14} className="spin" /> Saving...</>}
+              {saveStatus === 'saved' && <><Check size={14} /> Saved</>}
+              {saveStatus === 'unsaved' && 'Unsaved changes'}
+              {saveStatus === 'error' && 'Save failed'}
+            </span>
+          )}
 
-          <button className="btn btn-ghost" onClick={handleManualSave} title="Save now">
-            <Save size={18} />
-          </button>
+          {canEdit() && (
+            <button className="btn btn-ghost" onClick={handleManualSave} title="Save now">
+              <Save size={18} />
+            </button>
+          )}
+
+          <div ref={exportRef} className="export-dropdown-container" style={{ position: 'relative' }}>
+            <button className="btn btn-secondary" onClick={() => setShowExport(!showExport)} title="Export document">
+              <Download size={16} />
+              Export
+            </button>
+            {showExport && (
+              <div className="export-dropdown">
+                <button className="export-option" onClick={handleExportPdf}>
+                  <Printer size={16} className="export-option-icon" />
+                  <span>PDF Document (.pdf)</span>
+                </button>
+                <button className="export-option" onClick={() => handleExportHtml(true)}>
+                  <FileText size={16} className="export-option-icon" />
+                  <span>Word Document (.doc)</span>
+                </button>
+                <button className="export-option" onClick={handleExportMarkdown}>
+                  <FileCode size={16} className="export-option-icon" />
+                  <span>Markdown (.md)</span>
+                </button>
+                <button className="export-option" onClick={handleExportText}>
+                  <FileText size={16} className="export-option-icon" />
+                  <span>Plain Text (.txt)</span>
+                </button>
+                <button className="export-option" onClick={() => handleExportHtml(false)}>
+                  <FileCode size={16} className="export-option-icon" />
+                  <span>HTML Webpage (.html)</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           {isOwner && (
             <button className="btn btn-secondary" onClick={() => setShowShare(true)}>
@@ -252,6 +412,7 @@ export default function DocumentEditor() {
         importHtml={importHtml}
         onUpdate={handleContentUpdate}
         readOnly={!canEdit()}
+        onLoad={setEditorInstance}
       />
 
       {/* Share dialog */}

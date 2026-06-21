@@ -19,8 +19,8 @@ export default function UploadDialog({ isOpen, ownerId, onClose, onUploaded }: U
 
   const handleFile = (f: File) => {
     const ext = f.name.split('.').pop()?.toLowerCase();
-    if (!ext || !['txt', 'md'].includes(ext)) {
-      setError('Only .txt and .md files are supported.');
+    if (!ext || !['txt', 'md', 'docx'].includes(ext)) {
+      setError('Only .txt, .md, and .docx files are supported.');
       setFile(null);
       return;
     }
@@ -100,7 +100,7 @@ export default function UploadDialog({ isOpen, ownerId, onClose, onUploaded }: U
             <input
               ref={fileInputRef}
               type="file"
-              accept=".txt,.md"
+              accept=".txt,.md,.docx"
               className="upload-input"
               onChange={(e) => {
                 if (e.target.files?.[0]) handleFile(e.target.files[0]);
@@ -119,7 +119,7 @@ export default function UploadDialog({ isOpen, ownerId, onClose, onUploaded }: U
               <>
                 <Upload size={40} strokeWidth={1.5} />
                 <p>Drag & drop a file here, or click to browse</p>
-                <span className="upload-hint">Supported: .txt, .md (max 2MB)</span>
+                <span className="upload-hint">Supported: .txt, .md, .docx (max 2MB)</span>
               </>
             )}
           </div>
