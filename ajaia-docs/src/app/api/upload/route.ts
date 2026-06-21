@@ -22,9 +22,9 @@ export async function POST(request: NextRequest) {
     const fileName = file.name;
     const ext = fileName.split('.').pop()?.toLowerCase();
 
-    if (!ext || !['txt', 'md'].includes(ext)) {
+    if (!ext || !['txt', 'md', 'docx'].includes(ext)) {
       return NextResponse.json(
-        { error: 'Unsupported file type. Only .txt and .md files are accepted.' },
+        { error: 'Unsupported file type. Only .txt, .md, and .docx files are accepted.' },
         { status: 400 }
       );
     }
@@ -37,15 +37,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const text = await file.text();
-    const title = fileName.replace(/\.(txt|md)$/i, '') || 'Imported Document';
+    const title = fileName.replace(/\.(txt|md|docx)$/i, '') || 'Imported Document';
 
     // Convert content to Tiptap-compatible JSON
     let html: string;
 
-    if (ext === 'md') {
+    if (ext === 'docx') {
+      const arrayBuffer = await file.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+      const mammoth = await import('mammoth');
+      const result = await mammoth.convertToHtml({ buffer });
+      html = result.value;
+    } else if (ext === 'md') {
+      const text = await file.text();
       html = markdownToHtml(text);
     } else {
+      const text = await file.text();
       // Plain text: wrap each line in a paragraph
       html = text
         .split('\n')
