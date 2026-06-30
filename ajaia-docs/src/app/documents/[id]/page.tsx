@@ -2,9 +2,11 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, Share2, Save, Check, Loader2, Download, FileText, FileCode, Printer } from 'lucide-react';
+import { ArrowLeft, Share2, Save, Check, Loader2, Download, FileText, FileCode, Printer, Sparkles, Clock } from 'lucide-react';
 import Editor from '@/components/Editor';
 import ShareDialog from '@/components/ShareDialog';
+import AICopilot from '@/components/AICopilot';
+import VersionHistory from '@/components/VersionHistory';
 import type { Document, User } from '@/lib/types';
 import { jsonToMarkdown } from '@/lib/export';
 
@@ -23,7 +25,11 @@ export default function DocumentEditor() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [editorInstance, setEditorInstance] = useState<any>(null);
   const [showExport, setShowExport] = useState(false);
+  const [showCopilot, setShowCopilot] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [sharePermission, setSharePermission] = useState<'view' | 'edit' | null>(null);
+  const [activeUsers, setActiveUsers] = useState<any[]>([]);
+  const lastSnapshotRef = useRef<number>(Date.now());
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const exportRef = useRef<HTMLDivElement>(null);
@@ -119,6 +125,13 @@ export default function DocumentEditor() {
         });
         if (res.ok) {
           setSaveStatus('saved');
+          
+          // Auto-snapshot logic: Take a snapshot every 5 minutes if content was saved
+          const now = Date.now();
+          if (now - lastSnapshotRef.current > 5 * 60 * 1000) {
+             createSnapshot(content);
+             lastSnapshotRef.current = now;
+          }
         } else {
           setSaveStatus('error');
         }
@@ -128,6 +141,18 @@ export default function DocumentEditor() {
     },
     [docId, currentUser]
   );
+
+  const createSnapshot = async (content: Record<string, unknown>) => {
+    try {
+      await fetch(`/api/documents/${docId}/versions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, user_id: currentUser?.id }),
+      });
+    } catch (e) {
+      console.error('Failed to create snapshot', e);
+    }
+  };
 
   const handleContentUpdate = useCallback(
     (content: Record<string, unknown>) => {
@@ -180,6 +205,13 @@ export default function DocumentEditor() {
     if (pendingContentRef.current) {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       saveContent(pendingContentRef.current);
+      createSnapshot(pendingContentRef.current);
+      lastSnapshotRef.current = Date.now();
+    } else if (editorInstance) {
+      // Force snapshot of current content even if no pending changes
+      createSnapshot(editorInstance.getJSON());
+      lastSnapshotRef.current = Date.now();
+      setSaveStatus('saved');
     }
   };
 
@@ -343,6 +375,22 @@ export default function DocumentEditor() {
         </div>
 
         <div className="header-right">
+          {/* Active Users Presence */}
+          {activeUsers.length > 0 && (
+            <div className="active-users flex items-center gap-1 mr-2">
+              {activeUsers.map((u, i) => (
+                <div
+                  key={i}
+                  className="avatar-dot large"
+                  style={{ background: u.color, width: '24px', height: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontSize: '12px', fontWeight: 'bold' }}
+                  title={`${u.name} (Online)`}
+                >
+                  {u.name.charAt(0).toUpperCase()}
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Save status indicator */}
           {canEdit() && (
             <span className={`save-status ${saveStatus}`}>
@@ -351,6 +399,18 @@ export default function DocumentEditor() {
               {saveStatus === 'unsaved' && 'Unsaved changes'}
               {saveStatus === 'error' && 'Save failed'}
             </span>
+          )}
+
+          {canEdit() && (
+            <button className="btn btn-ghost" onClick={() => setShowHistory(!showHistory)} title="Version History">
+              <Clock size={18} className={showHistory ? 'text-blue-500' : ''} />
+            </button>
+          )}
+
+          {canEdit() && (
+            <button className="btn btn-ghost" onClick={() => setShowCopilot(!showCopilot)} title="AI Copilot">
+              <Sparkles size={18} className={showCopilot ? 'text-blue-500' : ''} />
+            </button>
           )}
 
           {canEdit() && (
@@ -406,14 +466,39 @@ export default function DocumentEditor() {
         </div>
       </header>
 
-      {/* Editor */}
-      <Editor
-        content={doc.content}
-        importHtml={importHtml}
-        onUpdate={handleContentUpdate}
-        readOnly={!canEdit()}
-        onLoad={setEditorInstance}
-      />
+      {/* Main Content Area with potential sidebars */}
+      <div className="editor-main-content" style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+        <div style={{ flex: 1, overflowY: 'auto' }}>
+          <Editor
+            content={doc.content}
+            importHtml={importHtml}
+            onUpdate={handleContentUpdate}
+            readOnly={!canEdit()}
+            onLoad={setEditorInstance}
+            documentId={doc.id}
+            currentUser={currentUser}
+            onActiveUsersChange={setActiveUsers}
+          />
+        </div>
+        
+        <AICopilot 
+          editor={editorInstance} 
+          isOpen={showCopilot} 
+          onClose={() => setShowCopilot(false)} 
+        />
+
+        <VersionHistory
+          documentId={docId}
+          isOpen={showHistory}
+          onClose={() => setShowHistory(false)}
+          onRestore={(content) => {
+            if (editorInstance) {
+              editorInstance.commands.setContent(content);
+              handleContentUpdate(content); // Trigger save
+            }
+          }}
+        />
+      </div>
 
       {/* Share dialog */}
       <ShareDialog

@@ -68,3 +68,17 @@ INSERT INTO users (id, name, email, avatar_color) VALUES
   ('22222222-2222-2222-2222-222222222222', 'Bob Smith', 'bob@ajaia.com', '#059669'),
   ('33333333-3333-3333-3333-333333333333', 'Carol Williams', 'carol@ajaia.com', '#DC2626')
 ON CONFLICT (id) DO NOTHING;
+
+-- 8. Document versions table
+CREATE TABLE IF NOT EXISTS document_versions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  content JSONB NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_versions_document ON document_versions(document_id);
+ALTER TABLE document_versions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Allow all on document_versions" ON document_versions FOR ALL USING (true) WITH CHECK (true);
+
